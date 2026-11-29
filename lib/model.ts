@@ -1,29 +1,4 @@
-// Token Radar's model: one sealed snapshot in, one ranked board of pre-token protocols out.
-//
-// The board ranks protocols that record no token yet. Every slug on the snapshot's watchlist is on
-// the board (the floor, never the ceiling). Beyond it, the radar ranks every other pre-token
-// protocol that passes the same hygiene the house applied to its watchlist: an exchange product, a
-// versioned pool of another protocol, or a wrapped or staked wrapper of a token that already trades
-// is a product, not a launch candidate, and is set aside rather than ranked.
-//
-// Implied value is fitted, not hand-set. Two models are fitted on the snapshot itself, and every
-// candidate term has to earn its place in held-out tests before it is used:
-//
-//   value if it launches = exp(a + b x ln TVL + kept terms + category effect), fitted by least
-//                          squares on the snapshot's priced, non-product tokens (the size curve)
-//   token odds           = a logistic fit on the snapshot's non-product peers (whether a peer
-//                          records a token), on the terms that survived the same tests
-//   implied value        = token odds x value if it launches
-//
-// Each term is added in order and scored out of sample (leave-one-out and walk-forward for the
-// value model, ten-fold and walk-forward Brier for the odds). A term is kept only when both tests
-// improve; the dashboard prints the whole ladder, the fitted coefficients with bootstrap standard
-// errors, and the coverage of the printed ranges, so a reader can see what the tests forced out.
-// Ranges and rank ranges come from bootstrap refits of both models. No protocol name is ever
-// special-cased: the same code scores every row, and the dashboard recomputes every row from the
-// shipped coefficients and compares it with board.json.
 
-/** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
   slug: string;
   name: string;
@@ -37,7 +12,6 @@ export interface SnapshotProtocol {
   symbol: string | null;
 }
 
-/** The whole snapshot document. */
 export interface Snapshot {
   as_of: string;
   source: string;
@@ -46,11 +20,8 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The model's version label: the dashboard names it and board.json carries it. */
-export const MODEL_VERSION = 'fitted-odds-4';
+export const MODEL_VERSION = 'fitted-odds-5';
 
-/** Farm-plan economics at the dashboard's default controls. The page ships these and recomputes
- *  every verdict live when a reader moves a control; the board's printed verdicts use them too. */
 export const FARM = {
   plan_pct: 0.0002, // deposit = this share of the protocol's TVL, clamped below
   dep_min: 50,
@@ -64,7 +35,6 @@ export const FARM = {
   bar_hour: 25,
 };
 
-/** Why the snapshot is not one this model can score. */
 export class SnapshotError extends Error {
   constructor(message: string) {
     super(message);
@@ -104,7 +74,6 @@ function sd(values: number[]): number {
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
-/** Deterministic RNG (mulberry32) so bootstrap refits are the same on every run. */
 function rng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -116,7 +85,6 @@ function rng(seed: number): () => number {
   };
 }
 
-/** FNV-1a over a string, as 8 hex digits: the board's checksum, recomputed in the browser. */
 export function fnv1a(text: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -126,7 +94,6 @@ export function fnv1a(text: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Whole days from `listedAt` to the snapshot's `asOf`, clamped at zero; null when unrecorded. */
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
   const a = Date.parse(`${asOf}T00:00:00Z`);
@@ -135,24 +102,18 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** Whether a protocol records no token at all: no market cap, no CoinGecko id, no symbol. */
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
 }
 
-/** Categories whose entries are products of another protocol or an exchange, per the watchlist rule. */
 const PRODUCT_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX']);
 
-/** Exchanges whose names open a product's name, per the watchlist rule. */
 const EXCHANGE_PREFIXES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
 
-/** A name ending in a version marker is a pool of another protocol, per the watchlist rule. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
-/** A whole word wrapped, staked or staking marks a wrapper of a token that already trades. */
 const WRAPPER_WORD = /\b(wrapped|staked|staking)\b/i;
 
-/** Whether a protocol is a product of another protocol or an exchange, whatever its token record. */
 export function isProduct(p: SnapshotProtocol): boolean {
   if (PRODUCT_CATEGORIES.has(p.category ?? '')) return true;
   if (VERSIONED.test(p.name)) return true;
@@ -161,7 +122,6 @@ export function isProduct(p: SnapshotProtocol): boolean {
   return false;
 }
 
-/** The one reason a set-aside pre-token protocol is set aside, in the house's own groupings. */
 export function setAsideReason(p: SnapshotProtocol): 'bridge' | 'staking' | 'exchange' | 'versioned' {
   const c = p.category ?? '';
   if (c === 'Bridge' || c === 'Canonical Bridge') return 'bridge';
@@ -170,20 +130,10 @@ export function setAsideReason(p: SnapshotProtocol): 'bridge' | 'staking' | 'exc
   return 'versioned';
 }
 
-/**
- * Whether a pre-token protocol is a launch candidate rather than a product:
- * the watchlist's own hygiene, applied to every row of the board.
- */
 export function isLaunchCandidate(p: SnapshotProtocol): boolean {
   return isPreToken(p) && !isProduct(p);
 }
 
-// ---------------------------------------------------------------------------
-// Small linear algebra: least squares through the normal equations, and a
-// logistic fit by iteratively reweighted least squares. No dependencies.
-// ---------------------------------------------------------------------------
-
-/** Solve A x = b by Gaussian elimination with partial pivoting. */
 function solve(A: number[][], b: number[]): number[] {
   const n = b.length;
   const M = A.map((row, i) => [...row, b[i]!]);
@@ -202,7 +152,6 @@ function solve(A: number[][], b: number[]): number[] {
   return M.map((row, i) => row[n]! / (row[i]! || 1e-12));
 }
 
-/** Ordinary least squares with a small ridge on the slopes: returns the coefficients. */
 function ols(X: number[][], y: number[], ridge = 1e-8): number[] {
   const k = X[0]!.length;
   const A: number[][] = Array.from({ length: k }, () => new Array(k).fill(0));
@@ -221,7 +170,6 @@ function ols(X: number[][], y: number[], ridge = 1e-8): number[] {
 const sigmoid = (z: number): number => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const logit = (p: number): number => Math.log(Math.min(0.999, Math.max(0.001, p)) / (1 - Math.min(0.999, Math.max(0.001, p))));
 
-/** Logistic regression by IRLS with a small ridge on the slopes. `offset` is added to every logit. */
 function logisticFit(X: number[][], y: number[], offset: number[], ridge = 0.05): number[] {
   const k = X[0]!.length;
   const base = Math.min(0.99, Math.max(0.01, mean(y)));
@@ -251,12 +199,6 @@ function logisticFit(X: number[][], y: number[], offset: number[], ridge = 0.05)
   return beta;
 }
 
-// ---------------------------------------------------------------------------
-// The value model: what a token would be worth if the protocol launched one,
-// fitted on the snapshot's priced, non-product tokens.
-// ---------------------------------------------------------------------------
-
-/** Features the value ladder may use, in the order the ladder adds them. */
 type ValueTerm = 'lnTvl' | 'growth' | 'years' | 'lnChains' | 'control';
 
 interface ValueRow {
@@ -319,7 +261,6 @@ function design(row: ValueRow, terms: ValueTerm[]): number[] {
   return x;
 }
 
-/** Fit one ladder step's procedure on training rows: OLS, then shrunk category offsets. */
 function fitValueStep(rows: ValueRow[], terms: ValueTerm[], useCat: boolean): ValueFit {
   const flat = median(rows.map((r) => Math.exp(r.lnCap - r.lnTvl)));
   const beta = ols(rows.map((r) => design(r, terms)), rows.map((r) => r.lnCap));
@@ -343,8 +284,6 @@ function predictValue(fit: ValueFit, row: ValueRow, step: number): number {
   return base + (fit.catEffects.get(row.cat) ?? 0);
 }
 
-/** The typical miss factor of a set of log predictions: exp(median |ln actual - ln pred|),
- *  the factor a typical row is off by; 1 is perfect. */
 function missFactor(actual: number[], pred: number[]): number {
   return Math.exp(median(actual.map((a, i) => Math.abs(a - pred[i]!))));
 }
@@ -358,8 +297,6 @@ interface TermResult {
   stamp: string; // 'baseline' | 'kept' | 'tested, not kept' | 'must not help'
 }
 
-/** Run the value ladder: each step scored leave-one-out and walk-forward (earlier-listed fit the
- *  model, later-listed are priced by it). A term is kept only when both tests improve. */
 function runValueLadder(rows: ValueRow[]): { ladder: TermResult[]; kept: { terms: ValueTerm[]; useCat: boolean } } {
   const dated = rows.filter((r) => r.p.listed_at !== null).sort((a, b) => (a.p.listed_at! < b.p.listed_at! ? -1 : 1));
   const half = Math.floor(dated.length / 2);
@@ -375,13 +312,13 @@ function runValueLadder(rows: ValueRow[]): { ladder: TermResult[]; kept: { terms
     if (stepDef.add === 'lnTvl') terms = ['lnTvl'];
     else if (stepDef.add === 'cat') useCat = true;
     else if (stepDef.add !== 'flat') terms = [...terms, stepDef.add as ValueTerm];
-    // Leave-one-out over every fit row.
+
     const looPred = rows.map((row, i) => {
       const sub = rows.filter((_, j) => j !== i);
       return predictValue(fitValueStep(sub, terms, useCat), row, step);
     });
     const loo = missFactor(rows.map((r) => r.lnCap), looPred);
-    // Walk-forward: fit on the earlier-listed half, price the later half.
+
     const wfFit = fitValueStep(train, terms, useCat);
     const wf = missFactor(test.map((r) => r.lnCap), test.map((r) => predictValue(wfFit, r, step)));
     let stamp: string;
@@ -397,11 +334,6 @@ function runValueLadder(rows: ValueRow[]): { ladder: TermResult[]; kept: { terms
   });
   return { ladder, kept: { terms: keptTerms, useCat: keptCat } };
 }
-
-// ---------------------------------------------------------------------------
-// The odds model: whether a peer records a token, fitted on the snapshot's
-// non-product protocols (the peers' record: 244 of 442 record one).
-// ---------------------------------------------------------------------------
 
 type OddsTerm = 'years' | 'lnTvl' | 'growth' | 'lnChains' | 'control';
 
@@ -494,7 +426,6 @@ function predictOdds(fit: OddsFit, row: OddsRow): number {
 
 const brier = (rows: OddsRow[], preds: number[]): number => mean(rows.map((r, i) => (r.y - preds[i]!) ** 2));
 
-/** Run the odds ladder: ten-fold cross-validation and walk-forward Brier scores. */
 function runOddsLadder(rows: OddsRow[]): { ladder: (TermResult & { acc: number })[]; kept: { terms: OddsTerm[]; useCat: boolean } } {
   const dated = rows.filter((r) => r.p.listed_at !== null).sort((a, b) => (a.p.listed_at! < b.p.listed_at! ? -1 : 1));
   const half = Math.floor(dated.length / 2);
@@ -509,7 +440,7 @@ function runOddsLadder(rows: OddsRow[]): { ladder: (TermResult & { acc: number }
   ODDS_LADDER.forEach((stepDef) => {
     if (stepDef.add === 'cat') useCat = true;
     else if (stepDef.add !== 'base') terms = [...terms, stepDef.add as OddsTerm];
-    // Ten-fold: folds by position in slug order, one fit per fold, out-of-fold predictions.
+
     const oof = new Array(rows.length).fill(0);
     for (let f = 0; f < 10; f++) {
       const foldFit = fitOddsStep(rows.filter((_, j) => j % 10 !== f), terms, useCat);
@@ -533,12 +464,6 @@ function runOddsLadder(rows: OddsRow[]): { ladder: (TermResult & { acc: number }
   return { ladder, kept: { terms: keptTerms, useCat: keptCat } };
 }
 
-// ---------------------------------------------------------------------------
-// Farm economics: what one reader's plan is expected to make, costed.
-// The same arithmetic runs in the dashboard when a reader moves the controls.
-// ---------------------------------------------------------------------------
-
-/** What one transaction costs on a chain, in dollars: the numeric twin of the ranges in the steps. */
 function gasUsd(chain: string): number {
   switch (chain) {
     case 'Ethereum': return 3;
@@ -554,16 +479,10 @@ function gasUsd(chain: string): number {
 }
 
 export interface Econ {
-  deposit: number;
-  drop: number;
-  fees: number;
-  net: number;
-  perHour: number;
-  hours: number;
+  deposit: number; drop: number; fees: number; net: number; perHour: number; hours: number;
   verdict: 'FARM' | 'MARGINAL' | 'SKIP';
 }
 
-/** One row's farm economics under a set of controls (the defaults are FARM's). */
 export function farmEcon(tvl: number, impliedExact: number, gasTx: number, chainCount: number, c = FARM): Econ {
   const deposit = Math.min(c.dep_max, Math.max(c.dep_min, Math.round(c.plan_pct * tvl)));
   const pool = c.drop_share * impliedExact;
@@ -578,19 +497,10 @@ export function farmEcon(tvl: number, impliedExact: number, gasTx: number, chain
   return { deposit, drop: round2(drop), fees: round2(fees), net: round2(net), perHour: round2(perHour), hours: round2(hours), verdict };
 }
 
-// ---------------------------------------------------------------------------
-// Farm plans. Each plan is derived from the protocol's own record: its
-// category family decides the actions, its first chain decides the gas costs,
-// its TVL decides the position size, and its age decides the holding window.
-// Every step states what to do, what it costs and how long it takes.
-// ---------------------------------------------------------------------------
-
-/** The chain a plan is written for: the protocol's first chain, or a neutral phrase. */
 function mainChain(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-/** What one transaction costs on a chain, in plain ranges a farmer can budget with. */
 function gasFor(chain: string): string {
   switch (chain) {
     case 'Ethereum': return '$8 to $15 of gas per transaction';
@@ -605,7 +515,6 @@ function gasFor(chain: string): string {
   }
 }
 
-/** A weekly cadence's gas budget on a chain, from its per-transaction range. */
 function weeklyGasFor(chain: string): string {
   switch (chain) {
     case 'Ethereum': return 'about $10 a week of gas';
@@ -616,15 +525,6 @@ function weeklyGasFor(chain: string): string {
   }
 }
 
-/** How much capital one farm position needs, from the protocol's own TVL. */
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 250;
-  if (p.tvl_usd >= 1_000_000_000) return 150;
-  if (p.tvl_usd >= 100_000_000) return 100;
-  return 50;
-}
-
-/** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
 function holdDaysFor(age: number | null): number {
   if (age === null) return 45;
   if (age < 180) return 60;
@@ -632,7 +532,6 @@ function holdDaysFor(age: number | null): number {
   return 30;
 }
 
-/** The plan family a category belongs to; the family decides the plan's actions. */
 function familyOf(category: string | null): string {
   const c = (category ?? '').toLowerCase();
   if (c.includes('cdp')) return 'cdp';
@@ -651,7 +550,6 @@ function familyOf(category: string | null): string {
   return 'generic';
 }
 
-/** The family's core position: the one action that makes a wallet count as a user. */
 function coreAction(family: string, p: SnapshotProtocol, capital: number, chain: string): string {
   const name = p.name;
   switch (family) {
@@ -672,7 +570,6 @@ function coreAction(family: string, p: SnapshotProtocol, capital: number, chain:
   }
 }
 
-/** The family's weekly cadence: the repeat action that keeps a wallet active across snapshots. */
 function cadenceAction(family: string, p: SnapshotProtocol, chain: string): string {
   const name = p.name;
   switch (family) {
@@ -693,7 +590,6 @@ function cadenceAction(family: string, p: SnapshotProtocol, chain: string): stri
   }
 }
 
-/** A step as one string: the action, then its cost and its time, inside the gate's 20..600 chars. */
 function stepText(text: string, cost: string, time: string): string {
   let s = `${text} Cost: ${cost}. Time: ${time}.`;
   if (s.length > 600) s = `${s.slice(0, 596)}...`;
@@ -703,10 +599,6 @@ function stepText(text: string, cost: string, time: string): string {
 
 const usd0 = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
 
-/**
- * A protocol's farm plan: seven steps, each an action with a cost and a time, derived from the
- * protocol's category, chains, TVL and age, closing with the plan's own costed verdict.
- */
 export function farmSteps(p: SnapshotProtocol, age: number | null, econ: Econ): string[] {
   const chain = mainChain(p);
   const family = familyOf(p.category);
@@ -750,96 +642,39 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, econ: Econ): 
   ];
 }
 
-// ---------------------------------------------------------------------------
-// The board and the dashboard's data, assembled from the fitted models.
-// ---------------------------------------------------------------------------
-
-/** One row of board.json: a ranked pre-token protocol with its fitted values and farm plan. */
 export interface BoardRow {
-  rank: number;
-  slug: string;
-  name: string;
-  category: string | null;
-  chains: string[];
-  tvl_usd: number;
-  change_7d: number | null;
-  mcap_usd: number | null;
-  listed_at: string | null;
-  gecko_id: string | null;
-  symbol: string | null;
-  token_status: 'pre-token';
-  watchlist: boolean;
-  age_days: number | null;
-  implied_value_usd: number;
+  rank: number; slug: string; name: string; category: string | null; chains: string[];
+  tvl_usd: number; change_7d: number | null; mcap_usd: number | null; listed_at: string | null;
+  gecko_id: string | null; symbol: string | null; token_status: 'pre-token'; watchlist: boolean;
+  age_days: number | null; implied_value_usd: number;
   model: {
-    value_if_usd: number;
-    odds: number;
-    p25_usd: number;
-    p75_usd: number;
-    rank_lo: number;
-    rank_hi: number;
-    deposit_usd: number;
-    drop_usd: number;
-    fees_usd: number;
-    net_usd: number;
-    per_hour: number;
-    verdict: string;
+    value_if_usd: number; odds: number; p25_usd: number; p75_usd: number;
+    rank_lo: number; rank_hi: number; deposit_usd: number; drop_usd: number;
+    fees_usd: number; net_usd: number; per_hour: number; verdict: string;
   };
   farm_steps: string[];
 }
 
-/** The dashboard's view of one board row. */
 export interface RadarRow {
-  rank: number;
-  rank_lo: number;
-  rank_hi: number;
-  slug: string;
-  name: string;
-  category: string | null;
-  chains: string[];
-  tvl_usd: number;
-  change_7d: number | null;
-  age_days: number | null;
-  watchlist: boolean;
-  tier: 'watchlist' | 'early' | 'off-list';
-  odds: number;
-  value_if_usd: number;
-  implied_value_usd: number;
-  p25_usd: number;
-  p75_usd: number;
-  vif25_usd: number;
-  vif75_usd: number;
-  deposit_usd: number;
-  drop_usd: number;
-  fees_usd: number;
-  net_usd: number;
-  per_hour: number;
-  verdict: string;
-  gas_tx: number;
-  farm_steps: string[];
+  rank: number; rank_lo: number; rank_hi: number; slug: string; name: string;
+  category: string | null; chains: string[]; tvl_usd: number; change_7d: number | null;
+  age_days: number | null; watchlist: boolean; tier: 'watchlist' | 'early' | 'off-list';
+  odds: number; value_if_usd: number; implied_value_usd: number; p25_usd: number; p75_usd: number;
+  vif25_usd: number; vif75_usd: number; deposit_usd: number; drop_usd: number; fees_usd: number;
+  net_usd: number; per_hour: number; verdict: string; gas_tx: number; farm_steps: string[];
+  family: string; hold_days: number;
+  peers: { name: string; category: string | null; cap_usd: number; cap_tvl: number; est_usd: number }[];
 }
 
-/** A live-token protocol: it already trades, so the board shows the market's own value. */
 export interface LiveRow {
-  slug: string;
-  name: string;
-  category: string | null;
-  chains: string[];
-  tvl_usd: number;
-  mcap_usd: number | null;
-  change_7d: number | null;
+  slug: string; name: string; category: string | null; chains: string[];
+  tvl_usd: number; mcap_usd: number | null; change_7d: number | null;
 }
 
-/** Everything the dashboard renders. */
 export interface RadarData {
-  as_of: string;
-  source: string;
-  floor_usd: number;
-  model_version: string;
-  formula_line: string;
+  as_of: string; source: string; floor_usd: number; model_version: string; formula_line: string;
   kpi: {
-    wf_miss: number; flat_miss: number;
-    honesty50: number; honesty80: number;
+    wf_miss: number; flat_miss: number; honesty50: number; honesty80: number;
     brier: number; base_brier: number; wf_brier: number; called_right: number;
     terms_value: string; terms_odds: string;
     farm_count: number; marginal_count: number; skip_count: number;
@@ -849,15 +684,14 @@ export interface RadarData {
   accounting_total: number;
   integrity: { checksum: string; total_implied_usd: number; total_tvl_usd: number };
   evidence: {
-    value_terms: TermResult[];
-    odds_terms: (TermResult & { acc: number })[];
+    value_terms: TermResult[]; odds_terms: (TermResult & { acc: number })[];
     honesty: { label: string; stated: string; loo: number; wf: number }[];
     value_coefs: { label: string; est: number; se: number }[];
     odds_coefs: { label: string; est: number; se: number }[];
     reading: string;
-    fit_n: number;
-    peers_n: number;
-    peers_token_n: number;
+    cohorts: { label: string; peers: number; token: number; pct: number }[];
+    comps: { name: string; tvl_usd: number; cap_usd: number }[];
+    fit_n: number; peers_n: number; peers_token_n: number;
   };
   farm_params: typeof FARM;
   model: {
@@ -865,18 +699,12 @@ export interface RadarData {
     odds: { beta: number[]; terms: OddsTerm[]; cat_offsets: Record<string, number>; median_years: number };
     conformal: { q10: number; q25: number; q75: number; q90: number; cal_n: number };
   };
-  watchlist_size: number;
-  board_size: number;
-  early_size: number;
-  set_aside_size: number;
-  live_size: number;
-  rows: RadarRow[];
-  live: LiveRow[];
+  watchlist_size: number; board_size: number; early_size: number; set_aside_size: number; live_size: number;
+  rows: RadarRow[]; live: LiveRow[];
 }
 
 const LIVE_ROWS = 36;
 
-/** The live-token protocols, by market cap, for the dashboard's Live token view. */
 export function liveRows(snapshot: Snapshot): LiveRow[] {
   return snapshot.protocols
     .filter((p) => !isPreToken(p) && p.category !== 'CEX')
@@ -893,7 +721,6 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
-/** Features of any protocol under each model, with the fit's own median age for unrecorded dates. */
 function boardFeatures(p: SnapshotProtocol, snapshot: Snapshot, vFit: ValueFit, oFit: OddsFit): { v: ValueRow; o: OddsRow } {
   const days = ageDays(snapshot.as_of, p.listed_at);
   const base = {
@@ -909,7 +736,21 @@ function boardFeatures(p: SnapshotProtocol, snapshot: Snapshot, vFit: ValueFit, 
   };
 }
 
-/** Everything, fitted and assembled: the board for board.json and the data for the dashboard. */
+function nearestPeers(tvl: number, rows: ValueRow[], looPred: number[]): { name: string; category: string | null; cap_usd: number; cap_tvl: number; est_usd: number }[] {
+  const lt = Math.log(Math.max(1, tvl));
+  return rows
+    .map((r, i) => ({ r, i, d: Math.abs(r.lnTvl - lt) }))
+    .sort((a, b) => a.d - b.d || (a.r.p.slug < b.r.p.slug ? -1 : 1))
+    .slice(0, 6)
+    .map(({ r, i }) => ({
+      name: r.p.name,
+      category: r.p.category,
+      cap_usd: r.p.mcap_usd!,
+      cap_tvl: round4(r.p.mcap_usd! / r.p.tvl_usd),
+      est_usd: Math.round(Math.exp(looPred[i]!)),
+    }));
+}
+
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const vRows = valueRows(snapshot);
   const oRows = oddsRows(snapshot);
@@ -925,7 +766,6 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const vPredict = (fit: ValueFit, row: ValueRow): number => predictValue(fit, row, vStep);
   const finalValueTerms: ValueTerm[] = sizeKept ? ['lnTvl', ...vTerms] : [];
 
-  // Final-model validation, recomputed for the exact procedure that ships.
   const looPred = vRows.map((row, i) => vPredict(fitValueStep(vRows.filter((_, j) => j !== i), vTerms, vCat), row));
   const looErr = vRows.map((r, i) => r.lnCap - looPred[i]!);
   const looMiss = missFactor(vRows.map((r) => r.lnCap), looPred);
@@ -938,15 +778,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const wfMiss = missFactor(wfTest.map((r) => r.lnCap), wfTest.map((r) => vPredict(wfFit, r)));
   const wfResidSd = sd(datedV.slice(0, vHalf).map((r) => r.lnCap - vPredict(wfFit, r)));
   const cover = (errs: number[], s: number, z: number): number => Math.round(100 * mean(errs.map((e) => (Math.abs(e) <= z * s ? 1 : 0))));
-  // Conformal calibration of the printed ranges. The widths come from the
-  // empirical quantiles of the leave-one-out residuals across all traded
-  // tokens — each residual is out-of-sample for its own token (its model never
-  // saw it), so this is cross-conformal, not a fit to the errors it measures.
-  // The normal bands the previous version used covered 85% leave-one-out but
-  // only 71% walk-forward at the stated 80%: the errors are not normal, and
-  // the earlier-listed half alone is too easy to calibrate on (it gave 63%).
+
   const calSorted = [...looErr].sort((a, b) => a - b);
-  // Finite-sample conformal quantile: the ceil(level * (n + 1))-th smallest residual.
+
   const confQ = (level: number): number => {
     const k = Math.min(calSorted.length, Math.max(1, Math.ceil(level * (calSorted.length + 1))));
     return calSorted[k - 1]!;
@@ -961,7 +795,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     { label: 'inside P25–P75', stated: '50%', loo: inBand(looErr, q25, q75), wf: inBand(wfErr, q25, q75) },
     { label: 'inside P10–P90', stated: '80%', loo: inBand(looErr, q10, q90), wf: inBand(wfErr, q10, q90) },
   ];
-  // Final odds validation: ten-fold out-of-fold Brier for the shipped procedure.
+
   const oof = new Array(oRows.length).fill(0);
   for (let f = 0; f < 10; f++) {
     const foldFit = fitOddsStep(oRows.filter((_, j) => j % 10 !== f), oLadder.kept.terms, oLadder.kept.useCat);
@@ -974,7 +808,6 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const wfOddsFit = fitOddsStep(datedO.slice(0, oHalf), oLadder.kept.terms, oLadder.kept.useCat);
   const wfBrier = brier(datedO.slice(oHalf), datedO.slice(oHalf).map((r) => predictOdds(wfOddsFit, r)));
 
-  // The board's candidates: the watchlist plus every other launch candidate.
   const watch = new Set(snapshot.watchlist);
   const candidates = snapshot.protocols.filter((p) => watch.has(p.slug) || isLaunchCandidate(p));
   const feats = new Map(candidates.map((p) => [p.slug, boardFeatures(p, snapshot, vFit, oFit)]));
@@ -986,7 +819,6 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   };
   const scored = candidates.map((p) => ({ p, s: score(vFit, oFit, p) }));
 
-  // Bootstrap refits of both final models: rank ranges, value ranges, coefficient errors.
   const rand = rng(20261126);
   const resample = <T,>(rows: T[]): T[] => rows.map(() => rows[Math.floor(rand() * rows.length)]!);
   const bootImplied = new Map<string, number[]>();
@@ -1006,19 +838,17 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       (bootVif.get(r.slug) ?? bootVif.set(r.slug, []).get(r.slug)!).push(r.s.vif);
     });
   }
-  // Coefficient standard errors: 200 cheap value refits, the odds refits above plus 60 more.
+
   const valueBetas: number[][] = [];
   for (let b = 0; b < 200; b++) valueBetas.push(fitValueStep(resample(vRows), vTerms, vCat).beta);
   for (let b = 0; b < 60; b++) oddsBetas.push(fitOddsStep(resample(oRows), oLadder.kept.terms, oLadder.kept.useCat).beta);
-  // Beta order follows the design builders: value = [1, lnTvl, ...kept terms in ladder order],
-  // odds = [1, ...kept terms in the fixed design order]. Labels are aligned with those designs.
+
   const valueLabels = ['intercept', 'ln TVL', ...vTerms.map((t) => (t === 'growth' ? '7-day growth' : t === 'years' ? 'years listed' : t === 'lnChains' ? 'ln chains' : t))];
   const oddsDesignOrder = (['years', 'lnTvl', 'growth', 'lnChains', 'control'] as OddsTerm[]).filter((t) => oLadder.kept.terms.includes(t));
   const oddsLabels = ['intercept', ...oddsDesignOrder.map((t) => (t === 'years' ? 'years listed' : t === 'lnTvl' ? 'ln TVL' : t === 'growth' ? '7-day growth' : 'ln chains'))];
   const valueCoefs = valueLabels.map((label, i) => ({ label, est: round4(vFit.beta[i] ?? 0), se: round4(sd(valueBetas.map((bb) => bb[i] ?? 0))) }));
   const oddsCoefs = oddsLabels.map((label, i) => ({ label, est: round4(oFit.beta[i] ?? 0), se: round4(sd(oddsBetas.map((bb) => bb[i] ?? 0))) }));
 
-  // Ranks, economics, rows.
   scored.sort((a, b) => b.s.implied - a.s.implied || (a.p.slug < b.p.slug ? -1 : 1));
   const board: BoardRow[] = [];
   const radarRows: RadarRow[] = [];
@@ -1032,9 +862,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const model = {
       value_if_usd: Math.round(s.vif),
       odds: round4(s.odds),
-      // Printed range: the bootstrap spread (parameter uncertainty) widened by
-      // the split-conformal residual quantiles (outcome noise), so the range a
-      // reader sees is the range the honesty panel actually measures.
+
       p25_usd: Math.round(quantile(imps, 0.25) * Math.exp(q25)),
       p75_usd: Math.round(quantile(imps, 0.75) * Math.exp(q75)),
       rank_lo: Math.round(quantile(ranks, 0.25)),
@@ -1062,10 +890,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       vif25_usd: Math.round(quantile(vifs, 0.25)), vif75_usd: Math.round(quantile(vifs, 0.75)),
       deposit_usd: econ.deposit, drop_usd: econ.drop, fees_usd: econ.fees, net_usd: econ.net,
       per_hour: econ.perHour, verdict: econ.verdict, gas_tx: gasTx, farm_steps: board[i]!.farm_steps,
+      family: familyOf(p.category), hold_days: holdDaysFor(age), peers: nearestPeers(p.tvl_usd, vRows, looPred),
     });
   });
 
-  // The protocol ledger: every one of the snapshot's protocols in exactly one group.
   const boardSlugs = new Set(board.map((r) => r.slug));
   const groups = new Map<string, number>();
   const bump = (k: string): void => { groups.set(k, (groups.get(k) ?? 0) + 1); };
@@ -1102,6 +930,20 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     `The odds are the peers' record (${peersToken} of ${oRows.length} record a token) — not a forecast: this page never says a token will launch. ` +
     `The printed ranges are conformal: their widths are the empirical quantiles of leave-one-out errors across all traded tokens, so the honesty panel measures the ranges as printed, not a normal approximation.`;
 
+  const cohortBins = [
+    { label: '0 to 1', lo: 0, hi: 1 },
+    { label: '1 to 2', lo: 1, hi: 2 },
+    { label: '2 to 3', lo: 2, hi: 3 },
+    { label: '3 or more', lo: 3, hi: Infinity },
+  ];
+  const datedPeers = oRows.filter((r) => r.p.listed_at !== null);
+  const cohorts = cohortBins.map((b) => {
+    const inBin = datedPeers.filter((r) => r.years >= b.lo && r.years < b.hi);
+    const token = inBin.reduce((s, r) => s + r.y, 0);
+    return { label: b.label, peers: inBin.length, token, pct: inBin.length ? Math.round((100 * token) / inBin.length) : 0 };
+  });
+  const comps = vRows.map((r) => ({ name: r.p.name, tvl_usd: r.p.tvl_usd, cap_usd: r.p.mcap_usd! }));
+
   const live = liveRows(snapshot);
   const radar: RadarData = {
     as_of: snapshot.as_of,
@@ -1136,6 +978,8 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       value_coefs: valueCoefs,
       odds_coefs: oddsCoefs,
       reading,
+      cohorts,
+      comps,
       fit_n: vRows.length,
       peers_n: oRows.length,
       peers_token_n: peersToken,
@@ -1163,7 +1007,6 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   return { board, radar };
 }
 
-/** Why a board is not one the gate will take, or null: coverage, ranks, order, values, farm steps. */
 export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null {
   if (board.length < 100 || board.length > 4000) return `the board holds ${board.length} rows, outside 100..4000`;
   const slugs = new Set(board.map((r) => r.slug));
@@ -1193,12 +1036,10 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   return null;
 }
 
-/** A compact data.js: the dashboard's whole dataset as one script, no fetch and no network. */
 export function dataScript(radar: RadarData): string {
   return `window.RADAR=${JSON.stringify(radar)};\n`;
 }
 
-/** The snapshot out of a file's text, refused unless it is the shape the model scores. */
 export function parseSnapshot(text: string): Snapshot {
   let raw: unknown;
   try {

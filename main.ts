@@ -1,13 +1,3 @@
-// Token Radar — entrypoint (token-radar-01).
-//
-// Pipeline: read the sealed snapshot, score every launch candidate with the
-// fitted model in lib/model.ts, then emit the ranked board, the dashboard
-// data script, the dashboard and screenshot assets, and the dossier that
-// describes them. The dossier is written last on purpose: the scorer rebuilds
-// it from the output folder and compares bytes, so it must describe the
-// finished folder, never a half-written one.
-//
-// Run locally with MAKEFUN_OUTPUT_DIR=<dir> node main.ts --input <snapshot.json|dir>
 
 import {
   copyFileSync,
@@ -25,13 +15,11 @@ import { buildDossier } from './vendor/makefun-board.ts';
 
 const repoRoot = fileURLToPath(new URL('.', import.meta.url));
 
-// The caps the scorer rebuilds the dossier with: dossier text, screenshots, dashboard.
 const DOSSIER_TEXT_MAX = 65_536;
 const SHOT_LIMITS = { max: 4, max_bytes: 524_288 };
 const PAGE_LIMITS = { max_files: 400, max_bytes: 4_194_304 };
 const SHOT_NAME_OK = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** One CLI flag's value: `--name value` or `--name=value`, else the fallback. */
 function flagValue(name: string, fallback: string): string {
   const argv = process.argv;
   const bare = argv.indexOf(`--${name}`);
@@ -40,12 +28,10 @@ function flagValue(name: string, fallback: string): string {
   return joined === undefined ? fallback : joined.slice(name.length + 3);
 }
 
-/** The snapshot file a --input argument points at: itself when .json, else its snapshot.json. */
 function snapshotFile(inputArg: string): string {
   return inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
 }
 
-/** Copy a folder's regular files (dotfiles skipped) into the output; returns the names copied. */
 function copyAssets(sourceDir: string, targetDir: string): string[] {
   if (!existsSync(sourceDir)) return [];
   mkdirSync(targetDir, { recursive: true });
