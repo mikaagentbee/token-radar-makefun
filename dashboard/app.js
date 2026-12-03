@@ -1,10 +1,8 @@
-// Launch Radar's dashboard. It reads window.RADAR (written beside dashboard/ by main.ts) and
-// renders the fitted board: KPI strip, protocol accounting, an integrity strip it computes from
-// the rows themselves, the held-out evidence for both models with the record behind the odds and
-// a picture of the size curve, verdict controls that recompute every farm verdict live, a
-// sortable board with a farm-plan column, and a full-page dossier per protocol: how the figure
-// is built, the nearest priced peers, and the costed farm plan at a $5,000 default ticket.
-// No network: every byte arrives in data.js.
+// Launch Radar's dashboard. Reads window.RADAR (written beside dashboard/ by main.ts) and
+// renders the fitted board: KPI strip, protocol accounting, an integrity strip recomputed
+// from the rows, held-out evidence for both models, live verdict controls, a sortable board
+// with a farm-plan column, and a full-page dossier per protocol with the costed farm plan
+// at a $5,000 default ticket. No network: every byte arrives in data.js.
 (function () {
   'use strict';
 
@@ -175,11 +173,17 @@
     var legend = el('div', { 'class': 'legend' }, DATA.accounting.map(function (g) {
       return el('span', null, el('span', { 'class': 'sw', style: 'background:' + g.color }), g.label + ' ', el('b', { text: String(g.count) }));
     }));
+    var aside = DATA.accounting.filter(function (g) { return g.key.indexOf('aside_') === 0; });
+    var unpriced = DATA.accounting.filter(function (g) { return g.key === 'token_unpriced'; })[0];
+    var asideLine = el('div', { 'class': 'aside-line', html: '<b>Never ranked, however large:</b> ' + DATA.set_aside_size +
+      ' set aside by kind — ' + aside.map(function (g) { return g.label.replace(/^Out · /, '') + ' <b>' + g.count + '</b>'; }).join(' · ') +
+      (unpriced ? ' — and <b>' + unpriced.count + '</b> with a token recorded but no usable cap. ' : '. ') +
+      'Size alone never earns a rank: ranking them would price traded tokens as pre-token.' });
     var acct = el('section', { 'class': 'panel' },
       el('div', { 'class': 'p-head' },
         el('span', { 'class': 'p-title', text: 'PROTOCOL ACCOUNTING' }),
         el('span', { 'class': 'p-note', text: 'all ' + total + ' snapshot protocols in exactly one group' })),
-      el('div', { 'class': 'acct' }, bar, legend));
+      el('div', { 'class': 'acct' }, bar, legend, asideLine));
     var pills = el('div', { 'class': 'integrity' }, integrity().map(function (p) {
       return el('span', { 'class': 'pill' + (p.ok ? '' : ' bad'), text: (p.ok ? '✓ ' : '✗ ') + p.text });
     }));
@@ -291,7 +295,8 @@
       el('table', { 'class': 'mini' },
         el('thead', null, el('tr', null, el('th', { text: 'YEARS LISTED' }), el('th', { text: 'PEERS' }), el('th', { text: 'RECORD A TOKEN' }), el('th', { text: 'SHARE' }))),
         el('tbody', null, cohortRows)),
-      el('div', { 'class': 'coefs', html: 'Coefficients ± bootstrap s.e. Value: ' + coefText(ev.value_coefs) + '.<br>Odds, in logits: ' + coefText(ev.odds_coefs) + '.' }));
+      el('div', { 'class': 'coefs', html: 'Coefficients ± bootstrap s.e. Value: ' + coefText(ev.value_coefs) + '.<br>Odds, in logits: ' + coefText(ev.odds_coefs) + '.' }),
+      el('div', { 'class': 'coefs', html: 'Base rate: <b>' + ev.peers_token_n + ' of ' + ev.peers_n + ' peers (' + Math.round(100 * ev.peers_token_n / ev.peers_n) + '%)</b> record a token at all — the cohort table above is that record by years listed; the odds ladder is scored out-of-sample.' }));
     var panel = el('section', { 'class': 'panel' },
       el('div', { 'class': 'p-head' },
         el('span', { 'class': 'p-title', text: 'OUT-OF-SAMPLE EVIDENCE' }),
@@ -460,14 +465,14 @@
           el('div', { 'class': 'sub2', text: fmtUsd(r.p25_usd) + '–' + fmtUsd(r.p75_usd) })),
         el('td', { 'class': 'verd' },
           el('span', { 'class': 'verdict ' + e.verdict, text: e.verdict + ' $' + Math.round(e.net) }),
-          el('span', { 'class': 'sub2', text: fmtUsd(e.drop) + ' drop − ' + fmtUsd(e.fees) + ' fees' })),
+          el('span', { 'class': 'sub2', text: fmtUsd(e.drop) + ' − ' + fmtUsd(e.fees) + ' fees' })),
         el('td', { 'class': 'r num', text: '$' + e.perHour.toFixed(2) }),
         el('td', { 'class': 'plan' },
           el('div', { 'class': 'plan1', text: familyLabel(r) }),
           el('div', { 'class': 'sub2', text: r.farm_steps.length + ' steps · ' + e.hours.toFixed(1) + 'h · ' + r.hold_days + 'd' })));
     });
     return el('table', { 'class': 'board' },
-      el('colgroup', null, [22, 40, 166, 68, 44, 66, 92, 72, 106, 112, 58, 146].map(function (w) { return el('col', { style: 'width:' + w + 'px' }); })),
+      el('colgroup', null, [22, 36, 176, 66, 44, 60, 86, 70, 102, 124, 64, 142].map(function (w) { return el('col', { style: 'width:' + w + 'px' }); })),
       el('thead', null, el('tr', null,
         sortHead('#', 'rank'), el('th', { text: 'RANGE' }),
         el('th', { text: 'PROTOCOL' }),
@@ -475,7 +480,7 @@
         el('th', { 'class': 'r', text: 'NO-TOKEN AGE' }),
         sortHead('TOKEN ODDS', 'odds', 'r'), sortHead('IF IT LAUNCHES', 'value_if_usd', 'r'),
         sortHead('IMPLIED VALUE', 'implied_value_usd', 'r'),
-        sortHead('VERDICT · NET OF FEES', 'verdict'), sortHead('NET / HOUR', 'perhour', 'r'),
+        sortHead('VERDICT · NET', 'verdict'), sortHead('NET/HOUR', 'perhour', 'r'),
         el('th', { text: 'FARM PLAN' }))),
       el('tbody', null, body));
   }
@@ -567,7 +572,7 @@
     var shares = [0.035, 0.07, 0.105, 0.14];
     var tickets = [1000, 3000, 5000, 10000, 30000];
     var head = el('tr', null, [el('th', { text: 'SHARE' })].concat(tickets.map(function (t) {
-      return el('th', { 'class': 'r' + (t === 5000 ? ' plan' : ''), text: (t === 5000 ? 'PLAN ' : '') + fmtUsd(t) });
+      return el('th', { 'class': 'r' + (t === 5000 ? ' plan' : ''), text: (t === 5000 ? 'PLAN ' : '') + fmtFull(t) });
     })));
     var body = shares.map(function (sh) {
       var cells = [el('td', { text: (sh * 100).toFixed(1) + '%' })];
@@ -577,7 +582,7 @@
         var e = econCalc(r, c, t);
         var live = Math.abs(sh - state.tshare) < 1e-9 && t === state.ticket;
         cells.push(el('td', { 'class': 'r num cell ' + e.verdict + (live ? ' live' : ''),
-          onclick: function () { state.tshare = sh; state.ticket = t; render(); } }, fmtUsd(e.net)));
+          onclick: function () { state.tshare = sh; state.ticket = t; render(); } }, fmtFull(e.net)));
       });
       return el('tr', null, cells);
     });
@@ -629,11 +634,38 @@
     if (ti < 0) return { text: s.slice(0, ci), cost: rest, time: '—' };
     return { text: s.slice(0, ci), cost: rest.slice(0, ti), time: rest.slice(ti + 8).replace(/\.$/, '') };
   }
+  // The model's step texts are written at the board's printed deposit (dep_max, $250); the
+  // dossier prices at the reader's ticket, so each step is re-priced from econOf()'s figures
+  // at that ticket (capital, closing drop / fees / net / $/h / verdict, exact gas from
+  // row.gas_tx in place of the texts' per-chain gas ranges). No figure is typed in.
+  function usd0(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
+  function swapAmt(s, from, to) {
+    return s.replace(new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9,])', 'g'), to);
+  }
+  function exactGas(r, s) {
+    var weeklyTxs = 1 + 0.25 * Math.min(3, Math.max(0, r.chains.length - 1));
+    s = s.replace(/(?:(?:under|about) )?\$[0-9.]+(?: to \$[0-9.]+)? of (?:gas|fees) per transaction/g, '$' + r.gas_tx.toFixed(2) + ' of gas per transaction');
+    s = s.replace(/(?:(?:under|about) )?\$[0-9.]+ a week of (?:gas|fees)/g, '$' + (weeklyTxs * r.gas_tx).toFixed(2) + ' a week of gas (' + weeklyTxs + ' tx × $' + r.gas_tx.toFixed(2) + ')');
+    return s;
+  }
+  function rescaleStep(r, s, e, isLast) {
+    var out = swapAmt(s, usd0(r.deposit_usd), fmtFull(state.ticket));
+    if (isLast) {
+      out = swapAmt(out, usd0(r.drop_usd), fmtFull(e.drop));
+      out = swapAmt(out, usd0(r.fees_usd), fmtFull(e.fees));
+      out = swapAmt(out, usd0(r.net_usd), fmtFull(e.net));
+      out = swapAmt(out, '$' + r.per_hour.toFixed(2), '$' + e.perHour.toFixed(2));
+      out = out.replace('The board\'s arithmetic for this plan:', 'This plan\u2019s arithmetic at the ' + fmtFull(state.ticket) + ' ticket:');
+      out = swapAmt(out, 'the verdict is ' + r.verdict, 'the verdict is ' + e.verdict);
+      out = swapAmt(out, 'over ' + P.horizon_wk + ' weeks', 'over ' + state.horizon_wk + ' weeks');
+    }
+    return exactGas(r, out);
+  }
   function planPanel(r) {
     var e = econTicket(r);
     var tbill = state.ticket * 0.04 * (state.horizon_wk / 52);
     var body = r.farm_steps.map(function (s, i) {
-      var p = parseStep(s);
+      var p = parseStep(rescaleStep(r, s, e, i === r.farm_steps.length - 1));
       return el('tr', null,
         el('td', { 'class': 'num', text: String(i + 1) }),
         el('td', null, el('span', { 'class': 'phase', text: PHASES[i] || 'STEP' })),
@@ -645,7 +677,7 @@
       el('td', { 'class': 'num', text: String(r.farm_steps.length + 1) }),
       el('td', null, el('span', { 'class': 'phase exit', text: 'EXIT' })),
       el('td', { 'class': 'stext', text: 'Withdraw if TVL closes under ' + fmtFull(r.tvl_usd / 2) + ' for a week (−50% from the snapshot\u2019s ' + fmtFull(r.tvl_usd) + '), if withdrawals pause, or if the net at your ticket turns negative. Claim only from a link the protocol itself publishes, never from a message or a search ad.' }),
-      el('td', { 'class': 'cost', text: 'gas to withdraw' }),
+      el('td', { 'class': 'cost', text: '$' + r.gas_tx.toFixed(2) + ' of gas to withdraw' }),
       el('td', { 'class': 'time', text: '20 min' })));
     var budget = 'BUDGET · at the ' + fmtFull(state.ticket) + ' ticket: expected drop ' + fmtFull(e.drop) + ' − gas ' + fmtFull(e.gasFees) +
       ' − swap ' + fmtFull(e.swap) + ' − capital charge ' + fmtFull(e.capital) + ' = net ' + fmtFull(e.net) + ' · $' + e.perHour.toFixed(2) +
@@ -712,8 +744,8 @@
         el('div', { 'class': 'd-pad' },
           el('div', { html: scatterSVG(472, 196, r.slug) }),
           el('div', { 'class': 'scatcap', text: 'Implied value against TVL: valueIf() curve and P25–P75 band · grey: ' + DATA.evidence.fit_n + ' traded tokens at their cap · coloured: the board at implied value' }))));
-    var right = el('div', { 'class': 'd-col2' }, verdictPanel(r), planPanel(r));
-    return el('div', null, top, el('div', { 'class': 'd-grid2' }, left, right));
+    var right = el('div', { 'class': 'd-col2' }, verdictPanel(r));
+    return el('div', null, top, el('div', { 'class': 'd-grid2' }, left, right), planPanel(r));
   }
 
   var tableHost = el('div');
@@ -735,9 +767,9 @@
       return;
     }
     var parts = cover();
-    parts.push(evidence());
     parts.push(root);
     parts.push(tableHost);
+    parts.push(evidence());
     parts.push(footerEl());
     app.replaceChildren.apply(app, parts);
     renderDynamic();
